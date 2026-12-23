@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pure framework Material theme: no AndroidX dependency. -->
+    <style name="Theme.EdgeKeys" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg_dark</item>
+        <item name="android:colorAccent">@color/accent_blue</item>
+    </style>
+</resources>
