@@ -1,17 +1,19 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(edgekeys_native C)
 
-# The root helper is a standalone PIE *executable*, not a JNI library. AGP
-# packages CMake targets whose output name ends in ".so", so the executable is
-# named "libedgekeys_helper.so" (PREFIX lib + SUFFIX .so). The installer then
-# extracts it to nativeLibraryDir with the executable bit intact (enabled by
-# packaging.jniLibs.useLegacyPackaging = true in app/build.gradle), and
-# RootManager runs it via Magisk su.
+# The root helper is an ELF *executable* shipped inside the APK under the name
+# libedgekeys_helper.so (lib prefix + .so suffix are what AGP copies into
+# jniLibs/). At runtime RootManager copies it out of nativeLibraryDir (or the
+# APK itself) and launches it through Magisk su.
 add_executable(edgekeys_helper uinput_keyboard.c)
 
 set_target_properties(edgekeys_helper PROPERTIES
-        PREFIX "lib"
-        SUFFIX ".so")
+        OUTPUT_NAME edgekeys_helper
+        PREFIX lib
+        SUFFIX .so)
 
-target_compile_features(edgekeys_helper PRIVATE c_std_99)
-target_compile_options(edgekeys_helper PRIVATE -Wall -Wextra -O2)
+target_compile_options(edgekeys_helper PRIVATE
+        -std=gnu99
+        -Wall
+        -Wextra
+        -O2)

@@ -8,20 +8,20 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "dev.edgekeys"
+        applicationId 'dev.edgekeys'
         minSdk 26
         targetSdk 30
         versionCode 1
-        versionName "0.1.0"
+        versionName '0.1.0'
 
         ndk {
-            // armeabi-v7a + arm64-v8a cover the RMX2185; x86_64 is for emulator testing.
+            // arm64-v8a + armeabi-v7a cover the RMX2185; x86_64 is for emulator testing.
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
 
         externalNativeBuild {
             cmake {
-                // Pure C helper; no C++ runtime needed.
+                // Pure C helper - no C++ runtime needed.
                 arguments '-DANDROID_STL=none'
             }
         }
@@ -29,17 +29,8 @@ android {
 
     externalNativeBuild {
         cmake {
-            path file('src/main/cpp/CMakeLists.txt')
+            path 'src/main/cpp/CMakeLists.txt'
             version '3.22.1'
-        }
-    }
-
-    // The root helper must exist as a real, executable file on disk so the
-    // root process can run it directly from nativeLibraryDir. Force legacy
-    // (extracted) packaging instead of loading libraries straight from the APK.
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
         }
     }
 
@@ -47,9 +38,6 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // Personal-use project: release is signed with the debug keystore so
-            // `gradle assembleRelease` produces an installable APK out of the box.
-            signingConfig signingConfigs.debug
         }
     }
 
@@ -63,7 +51,7 @@ android {
     }
 }
 
-// Deliberately zero external dependencies: everything uses framework APIs only
-// (android.net.LocalSocket, org.json, classic Views). No AndroidX, no coroutines.
+// Intentionally no dependencies: EdgeKeys uses only the Android framework
+// APIs and the Kotlin standard library (spec: zero dependencies).
 dependencies {
 }
