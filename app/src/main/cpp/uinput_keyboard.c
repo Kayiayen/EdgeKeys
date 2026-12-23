@@ -4,8 +4,7 @@
  * Runs as root (launched through Magisk "su" by the EdgeKeys app).
  * Responsibilities:
  *   - create a virtual USB keyboard device on /dev/uinput
- *   - serve the v1 line protocol to the Android app over stdin/stdout
- *     (--stdio, the transport the app uses) or an abstract Unix socket
+ *   - listen on an abstract Unix domain socket for the Android app
  *   - translate line commands into EV_KEY/EV_SYN input events
  *   - release every held key when the client disconnects, on SIGTERM/SIGINT/
  *     SIGHUP, or when the parent (su) dies / stdin closes
@@ -152,7 +151,7 @@ static void ek_info(const char *fmt, ...)
     if (ek_stdio)
         vfprintf(stderr, fmt, ap);
     else
-        printf(fmt, ap);
+        vprintf(fmt, ap);
     va_end(ap);
 }
 
@@ -578,7 +577,7 @@ int main(int argc, char **argv)
                 ek_line_len = 0;
                 ek_release_all(); /* safety: start clean */
                 ek_send(cfd, "READY edgekeys-helper v1\n");
-                ek_info("CLIENT connected");
+                printf("CLIENT connected\n");
             }
         }
 

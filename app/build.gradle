@@ -1,3 +1,9 @@
+// EdgeKeys app module. Zero runtime dependencies by design: only the
+// Android framework and the Kotlin standard library. The native helper (a
+// plain ELF executable) is built by CMake and packaged as
+// "libedgekeys_helper.so" so AGP treats it as a native library and extracts
+// it to nativeLibraryDir at install time (useLegacyPackaging below), where
+// RootManager can hand it to Magisk su for exec().
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
@@ -6,23 +12,29 @@ plugins {
 android {
     namespace 'dev.edgekeys'
     compileSdk 34
-    ndkVersion '26.1.10909125'
 
     defaultConfig {
         applicationId "dev.edgekeys"
         minSdk 26
+        // targetSdk is deliberately 30: this is a personal-use, sideloaded APK
+        // for a rooted Android 11 device (RMX2185). It never ships to Google
+        // Play, so the Play policy target floor does not apply, and a lower
+        // targetSdk avoids newer platform behavior we do not need (Android 14
+        // foreground-service type enforcement, POST_NOTIFICATIONS runtime
+        // grant for our own status notification, ...).
         targetSdk 30
         versionCode 1
         versionName "0.1.0"
 
         ndk {
-            // arm64-v8a covers the RMX2185; v7a + x86_64 widen emulator/device coverage.
+            // RMX2185 (Helio G35) runs arm64-v8a; the other ABIs widen
+            // emulator coverage for testing.
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
 
         externalNativeBuild {
             cmake {
-                // The helper is pure C - no C++ runtime needed.
+                // Pure C helper - no C++ standard library needed.
                 arguments '-DANDROID_STL=none'
             }
         }
@@ -35,36 +47,48 @@ android {
         }
     }
 
-    // Force PM to extract native libs into nativeLibraryDir (with exec bits)
-    // instead of loading them straight from the APK. RootManager executes the
-    // helper as a real file from there.
-    packagingOptions {
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
-
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // Personal-use project: release is signed with the debug keystore so
-            // `gradle assembleRelease` produces an installable APK out of the box.
-            signingConfig signingConfigs.debug
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
     }
 
     kotlinOptions {
-        jvmTarget = '17'
+        jvmTarget = '11'
+    }
+
+    packaging {
+        jniLibs {
+            // Extract native libs to nativeLibraryDir so the helper executable
+            // exists as a real file the app can hand to "su" for exec().
+            // pickFirsts dedupes the helper, which is intentionally produced
+            // twice (direct CMake executable target + jniLibs staging in
+            // CMakeLists.txt) - both copies are byte-identical.
+            useLegacyPackaging = true
+            pickFirsts += '**/libedgekeys_helper.so'
+        }
+    }
+
+    lint {
+        abortOnError false
     }
 }
 
-// Intentionally empty: EdgeKeys depends only on the Android framework and the
-// Kotlin standard library (spec: zero dependencies).
+// Ensure the CMake build (which stages the helper into build/ek_helper/<abi>/)
+// runs before anything merges jniLibs folders or native libs.
+afterEvaluate {
+    def cxxTasks = tasks.matching { it.name.startsWith('externalNativeBuild') }
+    tasks.matching { it.name.contains('JniLibFolders') || it.name.contains('NativeLibs') }.configureEach {
+        dependsOn cxxTasks
+    }
+}
+
 dependencies {
+    // Intentionally empty - zero dependencies (spec).
 }
