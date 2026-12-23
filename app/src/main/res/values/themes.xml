@@ -1,17 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pure framework Material theme: no AndroidX dependency. -->
-    <style name="Theme.EdgeKeys" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/window_bg</item>
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:statusBarColor">@color/window_bg</item>
-        <item name="android:navigationBarColor">@color/window_bg</item>
-        <item name="android:textColorPrimary">@color/text_primary</item>
-    </style>
-
-    <!-- Overlay buttons use Theme.NoDisplay-free plain windows; this theme is
-         only used for the two activities. -->
-    <style name="Theme.EdgeKeys.Dialog" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">@color/accent</item>
+    <!-- Framework-only theme: no AndroidX, matching the zero-dependency spec. -->
+    <style name="Theme.EdgeKeys" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/ek_primary</item>
+        <item name="android:colorPrimaryDark">@color/ek_primary_dark</item>
+        <item name="android:colorAccent">@color/ek_accent</item>
     </style>
 </resources>

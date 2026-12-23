@@ -1,47 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EdgeKeys</string>
-    <string name="title_tagline">Floating keyboard for Minecraft Bedrock - touch stays native</string>
-
-    <!-- MainActivity -->
-    <string name="grant_overlay">Grant overlay permission</string>
-    <string name="check_root">Check root access</string>
-    <string name="start_overlay">Start keyboard overlay</string>
-    <string name="stop_overlay">Stop keyboard overlay</string>
-    <string name="settings">Button layout settings</string>
-    <string name="err_need_overlay">Grant "Display over other apps" permission first</string>
-    <string name="root_check_running">Checking root access...</string>
-    <string name="helper_missing">libedgekeys_helper.so missing - rebuild with NDK installed</string>
-    <string name="diag_empty">Diagnostics will appear here.</string>
-
-    <!-- Overlay notification -->
-    <string name="notif_channel">EdgeKeys overlay</string>
-    <string name="notif_title">EdgeKeys overlay active</string>
-    <string name="notif_text">Buttons send real keyboard input - touch stays native</string>
-    <string name="notif_hide">Show / hide</string>
-    <string name="notif_stop">Stop</string>
-
-    <!-- SettingsActivity -->
-    <string name="settings_title">Button layout</string>
-    <string name="settings_hint">Tap Edit to change label, keys, size and opacity. Toggle drag mode to move buttons anywhere on screen (edges included). Changes apply live to a running overlay.</string>
-    <string name="settings_edit_mode_on">Drag mode ON (drag buttons, turn OFF to play)</string>
-    <string name="settings_edit_mode_off">Drag mode OFF</string>
-    <string name="btn_add_button">Add button</string>
-    <string name="btn_reset_layout">Reset layout</string>
-    <string name="btn_done">Done</string>
-    <string name="edit_title">Edit button</string>
-    <string name="edit_label">Label</string>
-    <string name="edit_keys">Keys</string>
-    <string name="edit_add_key">Add key</string>
-    <string name="edit_size">Size</string>
-    <string name="edit_opacity">Opacity</string>
-    <string name="edit_enabled">Enabled</string>
-    <string name="settings_pick_key">Pick a key</string>
-    <string name="dialog_ok">OK</string>
-    <string name="dialog_cancel">Cancel</string>
-    <string name="dialog_delete">Delete</string>
-    <string name="toast_layout_saved">Layout saved</string>
-    <string name="toast_layout_reset">Layout reset to defaults</string>
-    <string name="toast_button_added">Button added</string>
-    <string name="toast_button_deleted">Button deleted</string>
+    <string name="channel_name">EdgeKeys service</string>
+    <string name="notif_title">EdgeKeys running</string>
+    <string name="notif_text">Floating keys active - tap to open</string>
 </resources>

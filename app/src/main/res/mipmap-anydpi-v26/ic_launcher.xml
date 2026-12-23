@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Adaptive launcher icon. minSdk is 26, so this anydpi-v26 definition alone
-    covers every supported device - no PNG fallback mipmaps are needed.
--->
+<!-- minSdk 26, so anydpi-v26 covers every supported device: no binary PNGs needed. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/window_bg" />
-    <foreground android:drawable="@drawable/ic_launcher_fg" />
+    <background android:drawable="@color/ek_launcher_bg" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>
