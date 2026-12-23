@@ -62,6 +62,11 @@ class LayoutManager private constructor(context: Context) {
         saveButtons(list)
     }
 
+    /** Restores the stock W/A/S/D + Jump/Sprint/Sneak/Inv edge layout. */
+    fun resetToDefaults() {
+        saveButtons(defaultLayout())
+    }
+
     fun updateButton(id: String, transform: (ButtonSpec) -> ButtonSpec): Boolean {
         val list = loadButtons()
         val i = list.indexOfFirst { it.id == id }

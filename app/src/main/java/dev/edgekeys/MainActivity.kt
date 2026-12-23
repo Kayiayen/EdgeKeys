@@ -147,7 +147,7 @@ class MainActivity : Activity() {
     private fun checkRoot() {
         StatusBus.info("ui", "checking root access...")
         Thread {
-            val ok = RootManager.checkRoot()
+            val ok = RootManager.hasRoot()
             if (!ok) {
                 StatusBus.error("root", RootManager.lastError ?: "root check failed")
             }

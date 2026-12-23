@@ -87,7 +87,7 @@ class RootUinputBackend(private val context: Context) : InputBackend {
             running.set(false)
             return false
         }
-        if (!RootManager.installHelper(context)) {
+        if (RootManager.installHelper(context) == null) {
             StatusBus.error(TAG, RootManager.lastError ?: "could not stage the helper binary")
             running.set(false)
             return false
@@ -166,7 +166,7 @@ class RootUinputBackend(private val context: Context) : InputBackend {
         lastReplyMs.set(System.currentTimeMillis())
         startReader(p)
         startWatchdog()
-        StatusBus.ok(TAG, "virtual keyboard ready ($status)")
+        StatusBus.info(TAG, "virtual keyboard ready ($status)")
         return true
     }
 
