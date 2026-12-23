@@ -130,14 +130,16 @@ class RootUinputBackend(private val context: Context) : InputBackend {
         }
 
         // Watchdog: if the handshake stalls (dismissed grant dialog, dead
-        // helper), destroy the process so the blocking reads unblock.
+        // helper), destroy the process so the blocking reads unblock. Only
+        // this attempt's own process is targeted, so a stale watchdog from a
+        // previous failed spawn can never kill a fresh handshake in progress.
         lastReplyMs.set(System.currentTimeMillis())
         val wd = Thread {
             try {
                 Thread.sleep(HANDSHAKE_TIMEOUT_MS)
             } catch (_: InterruptedException) {
             }
-            if (!ready) {
+            if (!ready && suProc === p) {
                 try { p.destroy() } catch (_: Exception) {}
             }
         }
@@ -163,6 +165,10 @@ class RootUinputBackend(private val context: Context) : InputBackend {
 
         pendingReplies.set(0)
         ready = true
+        // Mark the session as started: stop() guards on this flag, so without
+        // it the graceful EXIT would never be sent and the helper (holding
+        // the virtual device) would outlive the overlay session.
+        started.set(true)
         lastReplyMs.set(System.currentTimeMillis())
         startReader(p)
         startWatchdog()

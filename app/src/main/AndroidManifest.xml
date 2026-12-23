@@ -30,7 +30,7 @@
             android:label="@string/settings_title" />
 
         <service
-            android:name=".service.OverlayService"
+            android:name=".overlay.OverlayService"
             android:exported="false" />
     </application>
 </manifest>
