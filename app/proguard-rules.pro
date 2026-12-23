@@ -1,2 +1,2 @@
-# EdgeKeys ships with minifyEnabled false. Rules kept for future use.
+# EdgeKeys ships with minification disabled; rules kept for future use.
 -keep class dev.edgekeys.** { *; }

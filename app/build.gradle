@@ -15,13 +15,13 @@ android {
         versionName '0.1.0'
 
         ndk {
-            // arm64-v8a + armeabi-v7a cover the RMX2185; x86_64 is for emulator testing.
+            // arm64-v8a covers the RMX2185; v7a + x86_64 widen emulator/device coverage.
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
 
         externalNativeBuild {
             cmake {
-                // Pure C helper - no C++ runtime needed.
+                // The helper is pure C - no C++ runtime needed.
                 arguments '-DANDROID_STL=none'
             }
         }
@@ -31,6 +31,15 @@ android {
         cmake {
             path 'src/main/cpp/CMakeLists.txt'
             version '3.22.1'
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            // Force PM to extract native libs into nativeLibraryDir (with exec
+            // bits) instead of leaving them uncompressed inside the APK.
+            // RootManager runs the helper as a real file from there.
+            useLegacyPackaging = true
         }
     }
 
@@ -51,7 +60,7 @@ android {
     }
 }
 
-// Intentionally no dependencies: EdgeKeys uses only the Android framework
-// APIs and the Kotlin standard library (spec: zero dependencies).
+// Intentionally empty: EdgeKeys depends only on the Android framework and the
+// Kotlin standard library (spec: zero dependencies).
 dependencies {
 }
