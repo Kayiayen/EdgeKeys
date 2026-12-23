@@ -8,11 +8,11 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId 'dev.edgekeys'
+        applicationId "dev.edgekeys"
         minSdk 26
         targetSdk 30
         versionCode 1
-        versionName '0.1.0'
+        versionName "0.1.0"
 
         ndk {
             // arm64-v8a covers the RMX2185; v7a + x86_64 widen emulator/device coverage.
@@ -47,6 +47,9 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Personal-use project: release is signed with the debug keystore so
+            // `gradle assembleRelease` produces an installable APK out of the box.
+            signingConfig signingConfigs.debug
         }
     }
 
