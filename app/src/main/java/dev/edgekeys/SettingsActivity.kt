@@ -14,6 +14,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import dev.edgekeys.LayoutManager
 import dev.edgekeys.overlay.OverlayService
 
 /**
@@ -24,7 +25,7 @@ import dev.edgekeys.overlay.OverlayService
  */
 class SettingsActivity : Activity() {
 
-    private lateinit var layout: LayoutManager
+    private lateinit var layoutManager: LayoutManager
     private lateinit var rows: LinearLayout
     private lateinit var dragButton: Button
     private val palette = listOf(
@@ -33,7 +34,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        layout = LayoutManager.from(this)
+        layoutManager = LayoutManager.from(this)
         buildUi()
     }
 
@@ -60,11 +61,11 @@ class SettingsActivity : Activity() {
 
         // Global opacity: applied live on release.
         val opacityCaption = TextView(this).apply {
-            text = "Global opacity: ${layout.opacity()}%"
+            text = "Global opacity: ${layoutManager.opacity()}%"
         }
         val opacitySeek = SeekBar(this).apply {
             max = 70 // 30..100
-            progress = layout.opacity() - 30
+            progress = layoutManager.opacity() - 30
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
                     opacityCaption.text = "Global opacity: ${30 + value}%"
@@ -74,7 +75,7 @@ class SettingsActivity : Activity() {
 
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     val v = 30 + (sb?.progress ?: 50)
-                    layout.setOpacity(v)
+                    layoutManager.setOpacity(v)
                     requestReload()
                 }
             })
@@ -85,7 +86,7 @@ class SettingsActivity : Activity() {
         col.addView(Button(this).apply {
             text = "Add button"
             setOnClickListener {
-                layout.add(layout.newButtonSpec("BTN"))
+                layoutManager.add(layoutManager.newButtonSpec("BTN"))
                 rebuildRows()
                 requestReload()
             }
@@ -107,7 +108,7 @@ class SettingsActivity : Activity() {
                 AlertDialog.Builder(this@SettingsActivity)
                     .setMessage("Replace the current layout with the default one?")
                     .setPositiveButton("Reset") { _, _ ->
-                        layout.resetToDefaults()
+                        layoutManager.resetToDefaults()
                         rebuildRows()
                         requestReload()
                     }
@@ -131,7 +132,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun refreshDragButton() {
-        dragButton.text = if (layout.isDragMode()) {
+        dragButton.text = if (layoutManager.isDragMode()) {
             "Drag mode: ON (drag buttons, turn OFF to play)"
         } else {
             "Drag mode: OFF"
@@ -139,8 +140,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun toggleDragMode() {
-        val newMode = !layout.isDragMode()
-        layout.setDragMode(newMode)
+        val newMode = !layoutManager.isDragMode()
+        layoutManager.setDragMode(newMode)
         refreshDragButton()
         if (newMode) {
             // Make sure the overlay exists so there is something to drag.
@@ -173,7 +174,7 @@ class SettingsActivity : Activity() {
 
     private fun rebuildRows() {
         rows.removeAllViews()
-        for (spec in layout.loadButtons()) {
+        for (spec in layoutManager.loadButtons()) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(6), 0, 0)
@@ -200,7 +201,7 @@ class SettingsActivity : Activity() {
                     AlertDialog.Builder(this@SettingsActivity)
                         .setMessage("Remove button '${spec.label}'?")
                         .setPositiveButton("Remove") { _, _ ->
-                            layout.remove(spec.id)
+                            layoutManager.remove(spec.id)
                             rebuildRows()
                             requestReload()
                         }
@@ -221,7 +222,7 @@ class SettingsActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Key for '${spec.label}'")
             .setItems(names) { _, which ->
-                layout.updateButton(spec.id) { s ->
+                layoutManager.updateButton(spec.id) { s ->
                     s.copy(keycodes = listOf(KeyMap.choices[which].second))
                 }
                 rebuildRows()
@@ -308,7 +309,7 @@ class SettingsActivity : Activity() {
             .setTitle("Edit button '${spec.label}'")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
-                layout.updateButton(spec.id) { s ->
+                layoutManager.updateButton(spec.id) { s ->
                     s.copy(
                         label = labelEdit.text.toString().trim().ifEmpty { s.label },
                         widthDp = size,
@@ -332,7 +333,7 @@ class SettingsActivity : Activity() {
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString()
-                if (layout.saveProfile(name)) {
+                if (layoutManager.saveProfile(name)) {
                     Toast.makeText(this, "Profile '$name' saved", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, "Name required", Toast.LENGTH_SHORT).show()
@@ -343,7 +344,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun showLoadProfileDialog() {
-        val names = layout.profileNames()
+        val names = layoutManager.profileNames()
         if (names.isEmpty()) {
             Toast.makeText(this, "No saved profiles yet", Toast.LENGTH_SHORT).show()
             return
@@ -351,7 +352,7 @@ class SettingsActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Load profile")
             .setItems(names.toTypedArray()) { _, which ->
-                if (layout.loadProfile(names[which])) {
+                if (layoutManager.loadProfile(names[which])) {
                     refreshDragButton()
                     rebuildRows()
                     requestReload()
