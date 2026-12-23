@@ -4,7 +4,8 @@
  * Runs as root (launched through Magisk "su" by the EdgeKeys app).
  * Responsibilities:
  *   - create a virtual USB keyboard device on /dev/uinput
- *   - listen on an abstract Unix domain socket for the Android app
+ *   - serve the v1 line protocol to the Android app over stdin/stdout
+ *     (--stdio, the transport the app uses) or an abstract Unix socket
  *   - translate line commands into EV_KEY/EV_SYN input events
  *   - release every held key when the client disconnects, on SIGTERM/SIGINT/
  *     SIGHUP, or when the parent (su) dies / stdin closes
@@ -22,6 +23,12 @@
  *   helper -> app:
  *     OK / PONG / READY ... / BYE / NODEVICE / ERR <reason>
  *
+ * Transport: by default the protocol runs over an abstract Unix domain
+ * socket ("dev.edgekeys.helper.v1"). With "--stdio" the exact same protocol
+ * runs over stdin/stdout instead - that is the transport the EdgeKeys app
+ * uses (see RootManager.kt): it needs no extra SELinux policy surface, and
+ * stdin EOF doubles as an app-death detector.
+ *
  * Build note: this file is compiled by CMake into an executable named
  * "libedgekeys_helper.so" so that the Android Gradle Plugin packages it as a
  * native library and it gets extracted to nativeLibraryDir (see RootManager).
@@ -31,6 +38,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -108,6 +116,7 @@ static const unsigned short ek_keys[] = {
 static int ek_ufd       = -1;
 static int ek_listen_fd = -1;
 static int ek_client_fd = -1;
+static int ek_stdio     = 0;    /* --stdio: protocol over stdin/stdout */
 static int ek_sig_pipe[2] = { -1, -1 };
 static volatile sig_atomic_t ek_stop = 0;
 
@@ -132,6 +141,19 @@ static int ek_send(int fd, const char *s)
     size_t n = strlen(s);
     ssize_t w = write(fd, s, n);
     return (w == (ssize_t)n) ? 0 : -1;
+}
+
+/* Startup/diagnostic lines: stdout carries the wire protocol in stdio mode,
+ * so info lines are routed to stderr there. */
+static void ek_info(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    if (ek_stdio)
+        vfprintf(stderr, fmt, ap);
+    else
+        printf(fmt, ap);
+    va_end(ap);
 }
 
 static int ek_emit(__u16 type, __u16 code, __s32 value)
@@ -258,7 +280,7 @@ static int ek_setup_uinput(void)
         char sysname[32];
         long len = ioctl(fd, UI_GET_SYSNAME(sizeof(sysname)), sysname);
         if (len >= 0)
-            printf("DEVICE %s\n", sysname);
+            ek_info("DEVICE %s", sysname);
     }
 #endif
     printf("READY edgekeys-helper v1\n");
@@ -311,11 +333,12 @@ static void ek_drop_client(const char *why)
 {
     if (ek_client_fd >= 0) {
         ek_release_all(); /* never leave stuck keys behind */
-        close(ek_client_fd);
+        if (!ek_stdio)
+            close(ek_client_fd);
         ek_client_fd = -1;
     }
     ek_line_len = 0;
-    printf("CLIENT %s\n", why);
+    ek_info("CLIENT %s", why);
 }
 
 static void ek_handle_line(char *line)
@@ -458,13 +481,18 @@ static void ek_do_repeats(void)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     pid_t ppid_before;
     struct sigaction sa;
     int i;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--stdio") == 0)
+            ek_stdio = 1;
+    }
 
     /* Die with the su parent so the virtual device never outlives the app. */
     ppid_before = getppid();
@@ -490,11 +518,16 @@ int main(void)
 
     if (ek_setup_uinput() != 0)
         return 3;
-    if (ek_setup_socket() != 0) {
-        ek_destroy_uinput();
-        return 4;
+    if (ek_stdio) {
+        /* Protocol runs over stdin/stdout; no listener, no client fd. */
+        ek_client_fd = STDOUT_FILENO;
+    } else {
+        if (ek_setup_socket() != 0) {
+            ek_destroy_uinput();
+            return 4;
+        }
+        ek_info("LISTENING %s", EK_SOCKET_NAME);
     }
-    printf("LISTENING %s\n", EK_SOCKET_NAME);
 
     while (!ek_stop) {
         struct pollfd fds[5];
@@ -505,9 +538,11 @@ int main(void)
 
         sig_i = nfds;    fds[nfds].fd = ek_sig_pipe[0]; fds[nfds].events = POLLIN; fds[nfds].revents = 0; nfds++;
         in_i = nfds;     fds[nfds].fd = STDIN_FILENO;   fds[nfds].events = POLLIN; fds[nfds].revents = 0; nfds++;
-        listen_i = nfds; fds[nfds].fd = ek_listen_fd;   fds[nfds].events = POLLIN; fds[nfds].revents = 0; nfds++;
-        if (ek_client_fd >= 0) {
-            client_i = nfds; fds[nfds].fd = ek_client_fd; fds[nfds].events = POLLIN; fds[nfds].revents = 0; nfds++;
+        if (!ek_stdio) {
+            listen_i = nfds; fds[nfds].fd = ek_listen_fd;   fds[nfds].events = POLLIN; fds[nfds].revents = 0; nfds++;
+            if (ek_client_fd >= 0) {
+                client_i = nfds; fds[nfds].fd = ek_client_fd; fds[nfds].events = POLLIN; fds[nfds].revents = 0; nfds++;
+            }
         }
 
         r = poll(fds, (nfds_t)nfds, timeout);
@@ -523,10 +558,13 @@ int main(void)
         if (in_i >= 0 && (fds[in_i].revents & (POLLHUP | POLLERR))) {
             ek_stop = 1; /* app process died -> release keys and exit */
         } else if (in_i >= 0 && (fds[in_i].revents & POLLIN)) {
-            char junk[64];
-            ssize_t n = read(STDIN_FILENO, junk, sizeof(junk));
-            if (n == 0)
-                ek_stop = 1;
+            char tmp[256];
+            ssize_t n = read(STDIN_FILENO, tmp, sizeof(tmp));
+            if (n == 0) {
+                ek_stop = 1; /* stdin EOF -> release keys and exit */
+            } else if (n > 0 && ek_stdio) {
+                ek_append_and_process(tmp, (size_t)n);
+            }
         }
 
         if (!ek_stop && listen_i >= 0 && (fds[listen_i].revents & POLLIN)) {
@@ -540,7 +578,7 @@ int main(void)
                 ek_line_len = 0;
                 ek_release_all(); /* safety: start clean */
                 ek_send(cfd, "READY edgekeys-helper v1\n");
-                printf("CLIENT connected\n");
+                ek_info("CLIENT connected");
             }
         }
 
@@ -565,7 +603,7 @@ int main(void)
 
     ek_release_all();
     ek_destroy_uinput();
-    if (ek_client_fd >= 0)
+    if (ek_client_fd >= 0 && !ek_stdio)
         close(ek_client_fd);
     if (ek_listen_fd >= 0)
         close(ek_listen_fd);

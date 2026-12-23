@@ -1,50 +1,47 @@
 package dev.edgekeys
 
 import android.content.Context
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * [InputBackend] implementation that drives the root-owned native uinput
- * helper (app/src/main/cpp/uinput_keyboard.c) over an abstract Unix domain
- * socket named "dev.edgekeys.helper.v1".
+ * [InputBackend] implementation that drives the root helper over its stdio
+ * streams (the transport used by the app - no extra SELinux policy surface).
  *
- * Wire protocol (UTF-8 lines, '\n' terminated):
- *   app -> helper : KEYDOWN <code> | KEYUP <code> | RELEASEALL | PING |
- *                   STATUS | REPEATCFG <delay> <rate> | EXIT
- *   helper -> app : OK | PONG | READY edgekeys-helper v1 | BYE | NODEVICE |
- *                   DEVICE <sysfs> | ERR <reason>
+ * The helper is spawned through `su -c "exec /data/adb/edgekeys/helper
+ * --stdio"`; the v1 line protocol documented in README.md then flows over
+ * the su process's stdin/stdout pipes.
  *
- * The helper greets every accepted client with "READY edgekeys-helper v1",
- * releases ALL keys whenever its client disconnects (dead app can never leave
- * stuck keys), replaces a stale client on new connect, and exits cleanly on
- * EXIT. This class mirrors that behavior:
- *   - start(): try to reuse an already-running helper first (PING handshake);
- *     only when no socket exists does it check root, install the binary via
- *     su and spawn the persistent helper;
- *   - every sent command is one-way (fire-and-forget write) with the reply
- *     validated by the reader thread; a pending-reply watchdog + PING probes
- *     detect a wedged helper;
- *   - on link loss it retries reconnect up to 5 times (reinstalling/respawning
- *     the helper), then reports onBackendDied - never silently pretending.
+ * Lifecycle safety (spec section 13):
+ *  - the helper sets PR_SET_PDEATHSIG and releases every held key when its
+ *    client disconnects, on SIGTERM/SIGINT/SIGHUP, or on stdin EOF - so an
+ *    app crash can never leave a key stuck;
+ *  - graceful stop sends EXIT (helper releases all keys + destroys device);
+ *  - if the link breaks mid-session we surface a hard error immediately and
+ *    let the service hide the (now dead) buttons instead of silently
+ *    pretending everything still works.
+ *
+ * All protocol writes run on a single worker thread so KEYDOWN/KEYUP
+ * ordering is preserved; the reader thread owns all reads. A watchdog
+ * PINGs the helper every 5 s and forces a link-loss when it stops
+ * answering.
  */
 class RootUinputBackend(private val context: Context) : InputBackend {
 
     companion object {
-        /** Must match EK_SOCKET_NAME in uinput_keyboard.c. */
-        const val SOCKET_NAME = "dev.edgekeys.helper.v1"
-
         private const val TAG = "backend"
-        private const val READER_TIMEOUT_MS = 10_000
-        private const val REPLY_TIMEOUT_MS = 15_000
-        private const val RECONNECT_ATTEMPTS = 5
-        private const val RECONNECT_DELAY_MS = 2_000L
+        private const val HANDSHAKE_TIMEOUT_MS = 8000L
+        private const val WATCHDOG_INTERVAL_MS = 5000L
+        private const val WATCHDOG_STALE_MS = 15_000L
     }
 
     override val name: String = "root-uinput"
@@ -54,281 +51,311 @@ class RootUinputBackend(private val context: Context) : InputBackend {
     override val isReady: Boolean get() = ready
 
     private val running = AtomicBoolean(false)
-    private var listener: InputBackend.Listener? = null
-
-    private var socket: LocalSocket? = null
-    private var output: OutputStream? = null
-    private var readerThread: Thread? = null
-    private var reconnectThread: Thread? = null
-
-    private val writeLock = Any()
+    private val stopping = AtomicBoolean(false)
+    private val started = AtomicBoolean(false)
     private val pendingReplies = AtomicInteger(0)
     private val lastReplyMs = AtomicLong(0)
+
+    private var listener: InputBackend.Listener? = null
+    private var suProc: Process? = null
+
+    @Volatile private var reader: BufferedReader? = null
+    @Volatile private var writer: BufferedWriter? = null
+    private var readerThread: Thread? = null
+    private var watchdogThread: Thread? = null
+    private val writeLock = Any()
+
+    private val io: ExecutorService =
+        Executors.newSingleThreadExecutor { r -> Thread(r, "edgekeys-io") }
 
     @Synchronized
     override fun start(listener: InputBackend.Listener): Boolean {
         this.listener = listener
+        if (ready) return true
         running.set(true)
-        StatusBus.info(TAG, "starting root-uinput backend...")
+        stopping.set(false)
+        StatusBus.info(TAG, "starting root-uinput backend (stdio transport)...")
 
-        // 1) Reuse a persistent helper from a previous session if it is alive.
-        if (tryConnect()) return true
+        // Fast path: a helper from a previous session may still be alive.
+        if (spawnAndHandshake()) return true
 
-        // 2) Bring one up: root check -> install binary -> spawn -> connect.
-        if (!RootManager.checkRoot()) {
+        if (stopping.get()) return false
+
+        // Fresh install + spawn.
+        if (!RootManager.hasRoot()) {
             StatusBus.error(TAG, RootManager.lastError ?: "root (su) is not available")
             running.set(false)
             return false
         }
         if (!RootManager.installHelper(context)) {
-            StatusBus.error(TAG, RootManager.lastError ?: "could not install helper binary")
+            StatusBus.error(TAG, RootManager.lastError ?: "could not stage the helper binary")
             running.set(false)
             return false
         }
-        if (!RootManager.startHelper()) {
-            StatusBus.error(TAG, RootManager.lastError ?: "could not spawn helper")
-            running.set(false)
-            return false
-        }
-        var waited = 0
-        while (waited < 6000 && running.get()) {
-            Thread.sleep(250)
-            waited += 250
-            if (tryConnect()) return true
-        }
-        StatusBus.error(TAG, "helper socket never became reachable (${RootManager.SOCKET_NAME})")
+        if (spawnAndHandshake()) return true
+
+        StatusBus.error(TAG, RootManager.lastError ?: "helper handshake failed")
         running.set(false)
         return false
     }
 
-    @Synchronized
-    override fun stop() {
-        running.set(false)
-        val hadLink = socket != null
-        if (hadLink) {
-            // Clean shutdown: helper releases all keys, destroys the uinput
-            // device, unlinks nothing (abstract socket), exits.
-            sendCommand("EXIT")
+    private fun spawnAndHandshake(): Boolean {
+        val installed = RootManager.installHelper(context)
+        if (installed == null) {
+            StatusBus.error(TAG, RootManager.lastError ?: "could not stage the helper binary")
+            return false
         }
-        closeSocket()
-        RootManager.stopHelper()
-        ready = false
-        StatusBus.info(TAG, "backend stopped")
-    }
-
-    @Synchronized
-    override fun keyDown(keycode: Int): Boolean {
-        if (!ready) return false
-        return sendCommand("KEYDOWN $keycode")
-    }
-
-    @Synchronized
-    override fun keyUp(keycode: Int): Boolean {
-        if (!ready) return false
-        return sendCommand("KEYUP $keycode")
-    }
-
-    @Synchronized
-    override fun releaseAll(): Boolean {
-        if (!ready) return true // nothing is held on our side
-        val sent = sendCommand("RELEASEALL")
-        if (!sent) StatusBus.warn(TAG, "RELEASEALL could not be delivered")
-        return sent
-    }
-
-    // ------------------------------------------------------------------
-    // Connection management
-    // ------------------------------------------------------------------
-
-    private fun tryConnect(): Boolean {
-        val sock = LocalSocket()
-        return try {
-            sock.connect(LocalSocketAddress(SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT))
-            try {
-                sock.soTimeout = READER_TIMEOUT_MS
-            } catch (_: Throwable) {
-                // Non-fatal if SO_TIMEOUT is unavailable.
-            }
-            synchronized(writeLock) {
-                socket = sock
-                output = sock.outputStream
-            }
-            lastReplyMs.set(System.currentTimeMillis())
-            startReader(sock)
-            // Handshake: helper greets us with "READY edgekeys-helper v1".
-            val alive = sendCommand("PING")
-            if (alive) {
-                ready = true
-                sendCommand("STATUS")
-                StatusBus.info(TAG, "connected to uinput helper")
-            } else {
-                closeSocket()
-            }
-            alive
-        } catch (e: Exception) {
-            try {
-                sock.close()
-            } catch (_: Exception) {
-            }
-            false
+        StatusBus.info(TAG, "launching root helper (--stdio)...")
+        val p = try {
+            ProcessBuilder("su", "-c", "exec ${RootManager.shellQuote(installed)} --stdio")
+                .redirectErrorStream(false)
+                .start()
+        } catch (e: IOException) {
+            StatusBus.error(TAG, "su failed: ${e.message}")
+            return false
         }
+        suProc = p
+
+        // Drain stderr (diagnostics + FATAL lines) so pipes never fill.
+        Thread {
+            try {
+                p.errorStream.bufferedReader().forEachLine { RootManager.noteHelperOutput(it) }
+            } catch (_: IOException) {
+            }
+        }.start()
+
+        synchronized(writeLock) {
+            writer = BufferedWriter(OutputStreamWriter(p.outputStream, Charsets.US_ASCII))
+            reader = BufferedReader(InputStreamReader(p.inputStream, Charsets.US_ASCII))
+        }
+
+        // Watchdog: if the handshake stalls (dismissed grant dialog, dead
+        // helper), destroy the process so the blocking reads unblock.
+        lastReplyMs.set(System.currentTimeMillis())
+        val wd = Thread {
+            try {
+                Thread.sleep(HANDSHAKE_TIMEOUT_MS)
+            } catch (_: InterruptedException) {
+            }
+            if (!ready) {
+                try { p.destroy() } catch (_: Exception) {}
+            }
+        }
+        wd.isDaemon = true
+        wd.start()
+
+        // Handshake 1: the helper greets with "READY edgekeys-helper v1".
+        val greeting = readLineSync()
+        if (greeting == null || !greeting.startsWith("READY")) {
+            StatusBus.error(TAG, "helper greeting failed (${greeting ?: "no response"})")
+            cleanupAfterSpawn(p)
+            return false
+        }
+
+        // Handshake 2: STATUS probe - "READY uinput ok" or "NODEVICE".
+        writeRaw("STATUS")
+        val status = readLineSync() ?: ""
+        if (!status.startsWith("READY")) {
+            StatusBus.error(TAG, "virtual keyboard unavailable on this kernel ($status)")
+            cleanupAfterSpawn(p)
+            return false
+        }
+
+        pendingReplies.set(0)
+        ready = true
+        lastReplyMs.set(System.currentTimeMillis())
+        startReader(p)
+        startWatchdog()
+        applyRepeatConfig()
+        StatusBus.ok(TAG, "virtual keyboard ready ($status)")
+        return true
     }
 
-    private fun startReader(sock: LocalSocket) {
-        val t = Thread {
-            val input: InputStream = sock.inputStream
-            val buf = ByteArray(512)
-            val line = StringBuilder()
+    private fun startReader(p: Process) {
+        val br = reader ?: return
+        val r = Runnable {
+            var lost: String? = null
             try {
-                while (running.get()) {
-                    val n = try {
-                        input.read(buf)
-                    } catch (e: java.io.InterruptedIOException) {
-                        -2 // SO_TIMEOUT elapsed
-                    } catch (e: Exception) {
-                        -1
+                while (ready && !stopping.get()) {
+                    val line = br.readLine()
+                    if (line == null) {
+                        lost = "helper stream closed"
+                        break
                     }
+                    val t = line.trim()
                     when {
-                        n > 0 -> {
+                        t.isEmpty() -> {}
+                        t == "BYE" -> lost = "helper exited (BYE)"
+                        t.startsWith("ERR") -> StatusBus.warn(TAG, "helper: $t")
+                        t.startsWith("NODEVICE") ->
+                            StatusBus.error(TAG, "helper reports no uinput device")
+                        t.startsWith("OK") || t == "PONG" || t.startsWith("READY") ->
                             lastReplyMs.set(System.currentTimeMillis())
-                            for (i in 0 until n) {
-                                val c = buf[i].toInt().toChar()
-                                if (c == '\n') {
-                                    handleLine(line.toString())
-                                    line.setLength(0)
-                                } else if (c != '\r') {
-                                    line.append(c)
-                                }
-                            }
-                        }
-                        n == -2 -> {
-                            // Read timed out. If we are still waiting for
-                            // replies beyond the deadline, the helper is
-                            // wedged; probe it with PING.
-                            if (pendingReplies.get() > 0 &&
-                                System.currentTimeMillis() - lastReplyMs.get() > REPLY_TIMEOUT_MS
-                            ) {
-                                throw IOException("helper stopped answering (pending=${pendingReplies.get()})")
-                            }
-                            sendCommand("PING")
-                        }
-                        else -> throw IOException("helper stream ended")
+                        else -> RootManager.noteHelperOutput(t)
                     }
                 }
-            } catch (_: Exception) {
-                // fall through to cleanup
-            } finally {
-                synchronized(writeLock) {
-                    if (socket === sock) {
-                        socket = null
-                        output = null
-                    }
-                }
-                try {
-                    sock.close()
-                } catch (_: Exception) {
-                }
-                if (socket == null && ready) {
-                    ready = false
-                    onLinkLost()
-                } else if (socket == null) {
-                    // stop() path: no recovery wanted
-                }
+            } catch (_: IOException) {
+                // expected when the link is torn down during stop()
+            }
+            if (lost != null && !stopping.get() && ready) {
+                ready = false
+                onLinkLost(lost)
             }
         }
-        t.isDaemon = true
-        t.name = "EdgeKeysSocketReader"
-        readerThread = t
-        t.start()
+        readerThread = Thread(r, "edgekeys-reader").apply {
+            isDaemon = true
+            start()
+        }
     }
 
-    private fun onLinkLost() {
-        if (!running.get()) return
-        StatusBus.warn(TAG, "helper connection lost - releasing keys, reconnecting...")
-        // Local state must forget pressed keys: the helper already released
-        // everything on client disconnect (its own stuck-key safety).
-        listener?.let { l -> runCatching { l.onBackendDied("helper connection lost") } }
-
-        if (reconnectThread?.isAlive == true) return
-        val t = Thread {
-            var attempt = 0
-            var recovered = false
-            while (running.get() && attempt < RECONNECT_ATTEMPTS && !recovered) {
-                attempt++
+    private fun startWatchdog() {
+        val r = Runnable {
+            while (ready && !stopping.get()) {
                 try {
-                    Thread.sleep(RECONNECT_DELAY_MS)
+                    Thread.sleep(WATCHDOG_INTERVAL_MS)
                 } catch (_: InterruptedException) {
                     break
                 }
-                if (!running.get()) break
-                if (tryConnect()) {
-                    recovered = true
-                } else {
-                    // Helper process is probably gone; reinstall + respawn,
-                    // then retry connecting.
-                    RootManager.installHelper(context)
-                    RootManager.startHelper()
+                if (!ready || stopping.get()) break
+                if (!sendCommand("PING")) break
+                if (System.currentTimeMillis() - lastReplyMs.get() > WATCHDOG_STALE_MS) {
+                    ready = false
+                    onLinkLost("helper stopped answering PING")
+                    break
                 }
             }
-            if (recovered) {
-                StatusBus.info(TAG, "reconnected to helper (attempt $attempt)")
-            } else if (running.get()) {
-                StatusBus.error(TAG, "helper unreachable after $attempt reconnect attempt(s)")
-                listener?.let { l -> runCatching { l.onBackendDied("helper unreachable after reconnects") } }
-            }
         }
-        t.isDaemon = true
-        t.name = "EdgeKeysReconnect"
-        reconnectThread = t
-        t.start()
+        watchdogThread = Thread(r, "edgekeys-watchdog").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun onLinkLost(reason: String) {
+        // The helper releases all held keys when its client disappears (its
+        // own stuck-key safety), so local state can simply be dropped.
+        cleanupAfterSpawn(suProc ?: return)
+        listener?.let { l -> runCatching { l.onBackendDied(reason) } }
     }
 
     // ------------------------------------------------------------------
     // Protocol
     // ------------------------------------------------------------------
 
-    private fun sendCommand(cmd: String): Boolean {
-        val out: OutputStream = output ?: return false
+    private fun sendCommand(line: String): Boolean {
+        val w = writer ?: return false
         return try {
             synchronized(writeLock) {
                 pendingReplies.incrementAndGet()
-                out.write((cmd + "\n").toByteArray(Charsets.US_ASCII))
-                out.flush()
+                w.write(line)
+                w.write("\n")
+                w.flush()
             }
             true
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             pendingReplies.decrementAndGet()
             false
         }
     }
 
-    private fun handleLine(line: String) {
-        val trimmed = line.trim()
-        if (trimmed.isEmpty()) return
-        when {
-            trimmed == "PONG" -> lastReplyMs.set(System.currentTimeMillis())
-            trimmed.startsWith("READY") -> lastReplyMs.set(System.currentTimeMillis())
-            trimmed.startsWith("ERR") -> StatusBus.warn(TAG, "helper: $trimmed")
-            trimmed == "NODEVICE" -> StatusBus.error(TAG, "helper reports no uinput device")
-            trimmed.startsWith("DEVICE") -> StatusBus.info(TAG, "uinput device: ${trimmed.removePrefix("DEVICE ")}")
-            trimmed == "BYE" -> StatusBus.info(TAG, "helper says goodbye")
-            else -> StatusBus.info(TAG, "helper: $trimmed")
+    /** Used during the handshake, before the reply-counting reader starts. */
+    private fun writeRaw(line: String): Boolean {
+        val w = writer ?: return false
+        return try {
+            synchronized(writeLock) {
+                w.write(line)
+                w.write("\n")
+                w.flush()
+            }
+            true
+        } catch (e: IOException) {
+            false
         }
-        if (pendingReplies.get() > 0) pendingReplies.decrementAndGet()
     }
 
-    private fun closeSocket() {
-        synchronized(writeLock) {
-            try {
-                output?.close()
-            } catch (_: Exception) {
-            }
-            try {
-                socket?.close()
-            } catch (_: Exception) {
-            }
-            output = null
-            socket = null
+    /** Blocking read used only during the handshake (before startReader). */
+    private fun readLineSync(): String? {
+        val r = reader ?: return null
+        return try {
+            synchronized(writeLock) { r.readLine() }
+        } catch (e: IOException) {
+            null
         }
+    }
+
+    private fun applyRepeatConfig() {
+        val lm = LayoutManager.get(context)
+        val delay = if (lm.repeatHeldKeys) 300 else 0
+        val period = if (lm.repeatHeldKeys) 80 else 0
+        sendCommand("REPEATCFG $delay $period")
+    }
+
+    private fun cleanupAfterSpawn(p: Process) {
+        synchronized(writeLock) {
+            try { writer?.close() } catch (_: Exception) {}
+            try { reader?.close() } catch (_: Exception) {}
+            writer = null
+            reader = null
+        }
+        try { p.outputStream.close() } catch (_: Exception) {}
+        try { p.destroy() } catch (_: Exception) {}
+        if (suProc === p) suProc = null
+    }
+
+    private fun cleanupStreams() {
+        synchronized(writeLock) {
+            try { writer?.close() } catch (_: Exception) {}
+            try { reader?.close() } catch (_: Exception) {}
+            writer = null
+            reader = null
+        }
+    }
+
+    @Synchronized
+    override fun stop() {
+        if (!started.getAndSet(false)) return
+        stopping.set(true)
+        running.set(false)
+        if (ready) {
+            // Helper releases all keys + destroys the uinput device on EXIT.
+            writeRaw("EXIT")
+        }
+        ready = false
+        cleanupStreams()
+        try { suProc?.outputStream?.close() } catch (_: Exception) {}
+        try { suProc?.destroy() } catch (_: Exception) {}
+        suProc = null
+        io.shutdown()
+        StatusBus.info(TAG, "backend stopped - all keys released")
+    }
+
+    @Synchronized
+    override fun keyDown(keycode: Int): Boolean {
+        if (!ready) return false
+        io.execute {
+            if (!sendCommand("KEYDOWN $keycode") && ready) {
+                ready = false
+                onLinkLost("write failed")
+            }
+        }
+        return true
+    }
+
+    @Synchronized
+    override fun keyUp(keycode: Int): Boolean {
+        if (!ready) return false
+        io.execute {
+            if (!sendCommand("KEYUP $keycode") && ready) {
+                ready = false
+                onLinkLost("write failed")
+            }
+        }
+        return true
+    }
+
+    @Synchronized
+    override fun releaseAll(): Boolean {
+        if (!ready) return true // nothing is held on our side
+        return sendCommand("RELEASEALL")
     }
 }
