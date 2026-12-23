@@ -14,7 +14,7 @@ EdgeKeys lets touchscreen players place action buttons at the extreme edges of t
 | --- | --- |
 | Application code implemented (Kotlin) | Done |
 | Native uinput helper implemented (C) | Done |
-| Helper C file compiled | Yes - syntax/link checked with host GCC, `-Wall -Wextra`, zero warnings. NOT yet cross-compiled with the Android NDK |
+| Helper C file compiled | Yes - syntax checked with host GCC, `-Wall -Wextra`, zero warnings. NOT yet cross-compiled with the Android NDK |
 | Gradle project resolved / APK built | NOT yet - no Android SDK/NDK available in the authoring environment. First build must happen in Android Studio |
 | Installed on device | Not yet |
 | Tested on an emulator | Not yet |
@@ -36,6 +36,34 @@ Primary development and testing device:
 - Verified on the device: `/dev/uinput` exists (`CONFIG_INPUT_UINPUT=y`), `/dev/input/event*` present
 
 The app targets API 26+ (minSdk 26), `targetSdk 30` (chosen deliberately: Android 11 device, and it avoids the Android 14+ foreground-service-type requirements). `compileSdk 34`. ABIs built: `armeabi-v7a`, `arm64-v8a`, `x86_64` (the last one for emulator testing).
+
+---
+
+## Repository structure
+
+```
+app/build.gradle                    module config (AGP 8.5.2, Kotlin 1.9.24, NDK/CMake)
+app/proguard-rules.pro              minification disabled; rules kept for future use
+app/src/main/AndroidManifest.xml    permissions (overlay, FGS, notifications), components
+app/src/main/cpp/
+  uinput_keyboard.c                 root helper: uinput device + abstract socket server
+  bootstrap.c                       no-op shared lib that forces the helper build
+  CMakeLists.txt                    builds the helper and stages it into jniLibs/<abi>/
+app/src/main/java/dev/edgekeys/
+  KeyMap.kt                         Linux keycodes + picker catalog + ButtonSpec model
+  LayoutManager.kt                  layout persistence, defaults, named profiles
+  StatusBus.kt                      dependency-free status/event bus (main-thread dispatch)
+  InputBackend.kt                   backend interface (root/uinput today, Shizuku later)
+  RootManager.kt                    su probing, helper install to /data/adb, launch
+  RootUinputBackend.kt              socket client: KEYDOWN / KEYUP / RELEASEALL / PING
+  InputManager.kt                   FIFO routing + per-key reference counting
+  OverlayButton.kt                  per-button view (pointer-id multi-touch, own window)
+  OverlayController.kt              WindowManager add/remove, edit-mode dragging
+  overlay/OverlayService.kt         foreground service wiring everything together
+  MainActivity.kt                   status + controls
+  SettingsActivity.kt               layout editor (keys, size, color, opacity, enable)
+app/src/main/res/                   strings, colors, theme, vector icons
+```
 
 ---
 
@@ -142,7 +170,7 @@ Release builds are signed with the debug keystore for convenience (personal use)
 unzip -l app-debug.apk | grep libedgekeys_helper.so
 ```
 
-If it is missing, the CMake target must produce `libedgekeys_helper.so` (it does: `add_executable` + `PREFIX lib` + `SUFFIX .so`). `RootManager` also has an APK-extraction fallback and will report a clear diagnostic if the binary cannot be found at runtime.
+If it is missing, check the CMake build: the `edgekeys_bootstrap` shared-library target (a no-op) forces the `edgekeys_helper` executable to compile, and a POST_BUILD step stages the binary as `app/src/main/jniLibs/<abi>/libedgekeys_helper.so`, which AGP always packages into the APK. `RootManager` also has an APK-extraction fallback and will report a clear diagnostic if the binary cannot be found at runtime.
 
 ---
 
