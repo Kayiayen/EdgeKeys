@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Floating buttons over other apps -->
+    <!-- Floating overlay above other apps -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Foreground service keeps the overlay session alive -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Requested by the system when the first channel is created on 13+;
+         harmless on the target Android 11 device -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- NOTE: deliberately NO INTERNET permission. EdgeKeys is fully offline. -->
 
     <application
         android:allowBackup="false"
@@ -27,7 +32,8 @@
 
         <service
             android:name=".overlay.OverlayService"
-            android:exported="false" />
+            android:exported="false"
+            android:stopWithTask="false" />
     </application>
 
 </manifest>
