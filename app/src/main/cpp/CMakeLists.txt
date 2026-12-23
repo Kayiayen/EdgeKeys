@@ -1,36 +1,18 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(edgekeys_native C)
+project(edgekeys_helper_proj C)
 
-# ---------------------------------------------------------------------------
-# edgekeys_helper: the root helper *executable* (see uinput_keyboard.c).
-#
-# AGP only reliably builds *shared-library* targets from its CMake build
-# graph, so:
-#   1. edgekeys_bootstrap (SHARED, no-op) is a target AGP always builds;
-#      add_dependencies() forces edgekeys_helper to compile along with it.
-#   2. A POST_BUILD step copies the helper binary into
-#      app/src/main/jniLibs/<abi>/libedgekeys_helper.so - files under jniLibs
-#      are always packaged into the APK, and (with
-#      packagingOptions.jniLibs.useLegacyPackaging = true) extracted to
-#      nativeLibraryDir with the executable bit intact.
-#   3. At runtime RootManager copies the helper out of nativeLibraryDir (or
-#      the APK itself), chmods it 0700 and starts it via Magisk su.
-# ---------------------------------------------------------------------------
+# The root helper is a plain C executable. It is named "libedgekeys_helper.so"
+# (PREFIX lib + SUFFIX .so) so that AGP packages it into the APK like a native
+# library: the installer then places it in applicationInfo.nativeLibraryDir,
+# from where the app launches it through Magisk su (see RootManager.kt).
+
 add_executable(edgekeys_helper uinput_keyboard.c)
 
-target_compile_options(edgekeys_helper PRIVATE
-        -std=gnu99
-        -Wall
-        -Wextra
-        -O2)
+set_target_properties(edgekeys_helper PROPERTIES
+        PREFIX "lib"
+        SUFFIX ".so")
 
-add_library(edgekeys_bootstrap SHARED bootstrap.c)
-add_dependencies(edgekeys_bootstrap edgekeys_helper)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 
-add_custom_command(TARGET edgekeys_bootstrap POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-                "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}"
-        COMMAND ${CMAKE_COMMAND} -E copy
-                "$<TARGET_FILE:edgekeys_helper>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}/libedgekeys_helper.so"
-        COMMENT "Staging libedgekeys_helper.so into jniLibs/${ANDROID_ABI}")
+target_compile_options(edgekeys_helper PRIVATE -Os -Wall -Wextra)
