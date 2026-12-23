@@ -179,7 +179,8 @@ data class ButtonSpec(
     val widthDp: Int,
     val heightDp: Int,
     val colorHex: String,
-    val opacity: Float
+    val opacity: Float,
+    val enabled: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -191,6 +192,7 @@ data class ButtonSpec(
         .put("h", heightDp)
         .put("color", colorHex)
         .put("opacity", opacity.toDouble())
+        .put("enabled", enabled)
 
     companion object {
         fun fromJson(o: JSONObject): ButtonSpec {
@@ -206,7 +208,8 @@ data class ButtonSpec(
                 widthDp = o.optInt("w", 64).coerceIn(32, 128),
                 heightDp = o.optInt("h", o.optInt("w", 64)).coerceIn(32, 128),
                 colorHex = o.optString("color", "#1E88E5"),
-                opacity = o.optDouble("opacity", 0.85).toFloat().coerceIn(0.2f, 1f)
+                opacity = o.optDouble("opacity", 0.85).toFloat().coerceIn(0.2f, 1f),
+                enabled = o.optBoolean("enabled", true)
             )
         }
     }

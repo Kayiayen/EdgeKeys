@@ -68,6 +68,7 @@ class OverlayController(
     }
 
     fun addButton(spec: ButtonSpec) {
+        if (!spec.enabled) return // per-button enable/disable (spec parity)
         if (buttons.containsKey(spec.id)) return
         val density = appContext.resources.displayMetrics.density
         val wPx = (spec.widthDp * density).toInt().coerceAtLeast(1)

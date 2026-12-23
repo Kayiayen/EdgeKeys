@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -15,9 +16,10 @@ import android.widget.Toast
 import dev.edgekeys.overlay.OverlayService
 
 /**
- * Layout editor: per-button label / key mapping / size / color, add & remove
- * buttons, global opacity, drag-mode toggle (positions buttons anywhere on
- * screen edges), named layout profiles and reset-to-defaults.
+ * Layout editor: per-button label / key mapping / size / color / opacity /
+ * enabled, add & remove buttons, global opacity, drag-mode toggle (positions
+ * buttons anywhere on screen edges), named layout profiles and
+ * reset-to-defaults.
  */
 class SettingsActivity : Activity() {
 
@@ -179,7 +181,8 @@ class SettingsActivity : Activity() {
             val info = TextView(this).apply {
                 text = "${spec.label} -> " +
                     spec.keycodes.joinToString("+") { KeyMap.nameOf(it) } +
-                    "  (${spec.widthDp}dp)"
+                    "  (${spec.widthDp}dp)" +
+                    if (spec.enabled) "" else "  (disabled)"
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val keyBtn = Button(this).apply {
@@ -269,6 +272,37 @@ class SettingsActivity : Activity() {
         }
         box.addView(colorBtn)
 
+        // Per-button opacity (multiplied with the global opacity in the overlay).
+        var opacity = (spec.opacity * 100f).toInt().coerceIn(10, 100)
+        box.addView(TextView(this).apply {
+            text = "Opacity: $opacity%"
+            setPadding(0, dp(10), 0, 0)
+        })
+        val opacityCaption = TextView(this).apply { text = "$opacity%" }
+        val opacitySeek = SeekBar(this).apply {
+            max = 90 // 10..100
+            progress = (opacity - 10).coerceIn(0, 90)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                    opacity = 10 + value
+                    opacityCaption.text = "$opacity%"
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        box.addView(opacitySeek)
+        box.addView(opacityCaption)
+
+        // Per-button enable/disable (spec parity).
+        var enabled = spec.enabled
+        box.addView(CheckBox(this).apply {
+            text = "Enabled"
+            isChecked = enabled
+            setOnCheckedChangeListener { _, checked -> enabled = checked }
+        })
+
         AlertDialog.Builder(this)
             .setTitle("Edit button '${spec.label}'")
             .setView(box)
@@ -278,7 +312,9 @@ class SettingsActivity : Activity() {
                         label = labelEdit.text.toString().trim().ifEmpty { s.label },
                         widthDp = size,
                         heightDp = size,
-                        colorHex = palette[colorIndex]
+                        colorHex = palette[colorIndex],
+                        opacity = opacity / 100f,
+                        enabled = enabled
                     )
                 }
                 rebuildRows()
