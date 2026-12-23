@@ -4,17 +4,17 @@ project(edgekeys_native C)
 # ---------------------------------------------------------------------------
 # edgekeys_helper: the root helper *executable* (see uinput_keyboard.c).
 #
-# AGP only reliably builds and packages *shared-library* targets from CMake,
-# so:
+# AGP only reliably builds *shared-library* targets from its CMake build
+# graph, so:
 #   1. edgekeys_bootstrap (SHARED, no-op) is a target AGP always builds;
 #      add_dependencies() forces edgekeys_helper to compile along with it.
 #   2. A POST_BUILD step copies the helper binary into
 #      app/src/main/jniLibs/<abi>/libedgekeys_helper.so - files under jniLibs
-#      are guaranteed to be packaged into the APK (and, with
-#      packagingOptions.jniLibs.useLegacyPackaging = true, extracted to
-#      nativeLibraryDir with the executable bit intact).
-#   3. At runtime RootManager copies it out of nativeLibraryDir (or the APK
-#      itself), chmods it executable and starts it via Magisk su.
+#      are always packaged into the APK, and (with
+#      packagingOptions.jniLibs.useLegacyPackaging = true) extracted to
+#      nativeLibraryDir with the executable bit intact.
+#   3. At runtime RootManager copies the helper out of nativeLibraryDir (or
+#      the APK itself), chmods it 0700 and starts it via Magisk su.
 # ---------------------------------------------------------------------------
 add_executable(edgekeys_helper uinput_keyboard.c)
 

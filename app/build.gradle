@@ -29,16 +29,16 @@ android {
 
     externalNativeBuild {
         cmake {
-            path 'src/main/cpp/CMakeLists.txt'
+            path file('src/main/cpp/CMakeLists.txt')
             version '3.22.1'
         }
     }
 
+    // Force PM to extract native libs into nativeLibraryDir (with exec bits)
+    // instead of loading them straight from the APK. RootManager executes the
+    // helper as a real file from there.
     packagingOptions {
         jniLibs {
-            // Force PM to extract native libs into nativeLibraryDir (with exec
-            // bits) instead of leaving them uncompressed inside the APK.
-            // RootManager runs the helper as a real file from there.
             useLegacyPackaging = true
         }
     }

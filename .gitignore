@@ -7,6 +7,8 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+# Generated jniLibs: the CMake POST_BUILD step stages libedgekeys_helper.so here
+app/src/main/jniLibs/
 *.apk
 *.aab
 *.keystore
