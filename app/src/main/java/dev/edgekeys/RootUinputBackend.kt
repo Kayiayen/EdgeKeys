@@ -166,7 +166,6 @@ class RootUinputBackend(private val context: Context) : InputBackend {
         lastReplyMs.set(System.currentTimeMillis())
         startReader(p)
         startWatchdog()
-        applyRepeatConfig()
         StatusBus.ok(TAG, "virtual keyboard ready ($status)")
         return true
     }
@@ -281,13 +280,6 @@ class RootUinputBackend(private val context: Context) : InputBackend {
         } catch (e: IOException) {
             null
         }
-    }
-
-    private fun applyRepeatConfig() {
-        val lm = LayoutManager.get(context)
-        val delay = if (lm.repeatHeldKeys) 300 else 0
-        val period = if (lm.repeatHeldKeys) 80 else 0
-        sendCommand("REPEATCFG $delay $period")
     }
 
     private fun cleanupAfterSpawn(p: Process) {
