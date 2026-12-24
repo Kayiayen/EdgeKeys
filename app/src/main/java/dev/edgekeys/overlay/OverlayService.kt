@@ -148,8 +148,15 @@ class OverlayService : Service() {
         // InputManager.stop() blocks until RELEASEALL + backend.stop() ran.
         input?.stop()
         input = null
-        main.post { controller?.hideAll() }
+        // Capture the controller BEFORE nulling it and hide synchronously.
+        // The old code posted hideAll() to the main looper while nulling the
+        // field first, so the posted lambda saw null and the button windows
+        // were never removed - the overlay stayed on screen after Stop until
+        // the whole process was killed. stopKeyboard() only ever runs on the
+        // main thread (onStartCommand/onDestroy), so a synchronous call is safe.
+        val c = controller
         controller = null
+        c?.hideAll()
         StatusBus.info("service", "keyboard stopped, all keys released")
     }
 

@@ -83,6 +83,11 @@ class OverlayController(
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                // Split touch: without this flag, whichever pointer stream starts
+                // first (a game-area touch OR a button press) monopolizes every
+                // concurrent pointer, so Minecraft touch and the overlay buttons
+                // would exclude each other instead of working side by side.
+                WindowManager.LayoutParams.FLAG_SPLIT_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
